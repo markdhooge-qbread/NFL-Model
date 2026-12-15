@@ -600,7 +600,7 @@ def open_gaps_html(page, meta):
         return ""
     return ("<div class='section'>Biggest gaps vs opening line <span class='card-sub'>· WATCH: look closer, not bets</span></div>"
             f"<div class='card' style='padding:4px'>{''.join(rows)}</div>"
-            f"<div class='meta'>Spreads: power ratings vs the opening DK line, {pw.get('gap_cut', 3):g}+ pts (2023-26 ~48% ATS; line "
+            f"<div class='meta'>Spreads: This week ratings (power + QB + injuries) vs the opening DK line, {pw.get('gap_cut', 3):g}+ pts (2023-26 ~48% ATS; line "
             "drifted ~0.4 pts toward the ratings). Totals: model total vs the opening total, 3+ pts (7+ gaps went 113-111 vs "
             "closing lines over 11 seasons). Full list on the Rankings tab.</div>")
 
@@ -930,7 +930,7 @@ def rankings_view(pw):
         fl = [x for x in gaps if x["flag"]]
         st_html(f"<div class='section'>Rating vs line gaps, Week {pw['next_week']} <span class='card-sub'>· "
                 f"{pw['gap_cut']:g}+ points · WATCH, not bets</span></div>"
-                "<div class='meta'>Games where the ratings (plus home field) and the DK spread differ by "
+                "<div class='meta'>Games where the This week ratings (power + QB + injuries, plus home field) and the opening DK spread differ by "
                 f"{pw['gap_cut']:g}+ points: a place to look closer. Tested 2023-26, gaps of 1.5, 2, 3 or 4+ points all "
                 "went 47-50% against the spread; the line tended to move about 0.4 points toward the ratings by kickoff.</div>"
                 + ("".join(f"<div class='meta'><b>{x['game'].replace('@', ' at ')}</b>: ratings like <b>{x['likes']}</b>, "
