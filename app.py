@@ -214,8 +214,8 @@ st_html(f"<div class='section'>🏈 NFL Game Flow Model · {SEASON} season</div>
         f"{SEASON - 1} early in the year. Model trained on {MODEL['seasons'][0]}–{MODEL['seasons'][1]} "
         f"({MODEL['games']:,} games).</div>")
 
-tab_bets, tab_games, tab_record, tab_research, tab_players, tab_model = st.tabs(
-    ["This week", "Games", "Record", "Research", "Players", "Model"])
+tab_bets, tab_games, tab_record, tab_rank, tab_research, tab_players, tab_model = st.tabs(
+    ["This week", "Games", "Record", "Rankings", "Research", "Players", "Model"])
 BETS = lv.load_bets(HERE / "bets.csv")
 
 
@@ -657,7 +657,7 @@ def page_view(page, week):
                 "with the other, so take the other side; 56-57% in 2010-17 and 2018-25, never a Top bet). <b>Top bet:</b> at most one per game, injury gap or 15+ mph wind under, "
                 "only when its win rate beats the DK price by 2+ points. <b>Thursday check:</b> Thursday and holiday Friday games "
                 "are re-run Thursday 3:41 PM ET with final injuries. <b>Stakes:</b> 1u bets, 0.5u leans and 2-team teasers. "
-                "<b>Research tab:</b> props (research only, 0.25u paper), watch totals, every matchup angle and power rankings, "
+                "<b>Rankings tab:</b> all 32 teams in points (reference only). <b>Research tab:</b> props (research only, 0.25u paper), watch totals, every matchup angle, "
                 "all still logged and graded. "
                 "<b>Hold:</b> the listed QB did not start the team's last game. <b>Live status:</b> now = current "
                 "number, pace = now plus the model's projection for the time left. Teaser legs are graded on the "
@@ -841,16 +841,71 @@ def research_view(page, week):
             n = sum(1 for a in page["angles"] if a["game"] == key)
             with st.expander(f"{key.replace('@', ' at ')} · {n} angles"):
                 st_html(page_game_html(page, key, None, all_angles=True))
-    pw = page.get("power")
-    if pw and pw.get("teams"):
-        st_html(f"<div class='section'>Power rankings through Week {pw['through_week']} <span class='card-sub'>· "
-                "reference only</span></div>")
-        st.dataframe(pd.DataFrame(pw["teams"])[["rank", "team", "power", "results", "market", "gap"]].rename(
-            columns={"rank": "#", "team": "Team", "power": "Power", "results": "By results", "market": "By lines",
-                     "gap": "Gap"}), width="stretch", hide_index=True)
-        st_html(f"<div class='meta'>Points vs an average team on a neutral field; home field is about {pw['hfa']}. "
-                "Tested 2020-26, these did not beat Monday or closing lines (47-51% ATS).</div>")
+    if page.get("power"):
+        st_html("<div class='meta'>Power rankings moved to their own tab: Rankings.</div>")
 
+
+RANK_GLOSSARY = [
+    ("Power", "The main ranking. Average of a rating from final scores (margins capped at 17) and one from the point "
+              "spreads of games already played, both adjusted for opponents. Recent games count more (10 weeks ago = half)."),
+    ("This week", "Power plus the starting QB and the latest injury report. Use it for a rough spread."),
+    ("By scores", "Points scored minus allowed, adjusted for opponents."),
+    ("By lines", "What the market thinks: the rating that best explains the closing spreads of games played. A big gap "
+                 "between scores and lines often means close-game luck or a change (QB, injuries) the market has priced in."),
+    ("By plays (EPA)", "Expected points added on every pass and run, opponent-adjusted, garbage time removed. Less noisy than the score."),
+    ("Offense / Defense", "The EPA rating split into points per game: offense = passing + running; defense = points saved "
+                          "against the pass + against the run (+ is good)."),
+    ("QB", "The listed starter's EPA per dropback (shrunk toward the team's level when he has few snaps) vs the passing the "
+           "team has had over the rating window, times 34 dropbacks. A backup usually shows as a minus."),
+    ("Injuries", "Non-QB players Out or Doubtful on the final report, weighted by snaps and position, x 0.41 points each, "
+                 "vs an average team that week. IR players are already in the results. Filled in on the Saturday run."),
+    ("Opp. so far / left", "Average power of opponents already played / still to play (+ = tough schedule)."),
+    ("Trend", "Power now minus power 4 weeks ago."),
+]
+
+
+def rankings_view(pw):
+    """All 32 teams in points vs an average team on a neutral field (reference only, not picks)."""
+    T = pd.DataFrame(pw["teams"])
+    st_html(f"<div class='section'>Power rankings through Week {pw['through_week']} <span class='card-sub'>· "
+            "reference only, not picks</span></div>"
+            "<div class='meta'>Points per game vs an average NFL team on a neutral field (+3.0 = 3 points better). "
+            f"Rough spread = one team's <b>This week</b> minus the other's, plus about {pw['hfa']} for home field. "
+            "Tested on 2020-26 games these ratings did not beat Monday or closing lines (47-51% ATS).</div>")
+    view = T[["rank", "team", "record", "tier", "power", "now", "offense", "defense", "off_pass", "off_rush", "def_pass",
+              "def_rush", "qb", "injuries", "scores", "lines", "plays", "sos_played", "sos_left", "trend"]].rename(columns={
+        "rank": "#", "team": "Team", "record": "W-L", "tier": "Tier", "power": "Power", "now": "This week",
+        "offense": "Offense", "defense": "Defense", "off_pass": "Off pass", "off_rush": "Off run", "def_pass": "Def pass",
+        "def_rush": "Def run", "qb": "QB", "injuries": "Injuries", "scores": "By scores", "lines": "By lines",
+        "plays": "By plays", "sos_played": "Opp. so far", "sos_left": "Opp. left", "trend": "Trend"})
+    st.dataframe(view, width="stretch", hide_index=True, height=35 * 33 + 3)
+    team = st.selectbox("Team breakdown", T.team.tolist(), key="rank_team")
+    t = T[T.team == team].iloc[0]
+    sg = lambda v: "-" if v is None or pd.isna(v) else f"{v:+.1f}"
+    gap = t.scores - t.lines
+    read = ("Scores and betting lines agree." if abs(gap) < 1.5 else
+            f"Scores ({sg(t.scores)}) rate them above the lines ({sg(t.lines)})." if gap > 0 else
+            f"The lines ({sg(t.lines)}) rate them above their scores ({sg(t.scores)}).")
+    inj = (f"{sg(t.injuries)}" + (f" ({', '.join(t.inj_out)} out)" if t.inj_out else "")) if pw.get("injury_week") else \
+        f"Week {pw['next_week']} report not out yet"
+    st_html(f"<div class='card'><div class='card-title'>#{t['rank']} {team} ({t.record}) · {t.tier}</div>"
+            f"<div class='meta'>Power <b>{sg(t.power)}</b> · This week <b>{sg(t.now)}</b> (#{t.now_rank}) · {read}<br>"
+            f"Offense {sg(t.offense)} (#{t.off_rank}: pass {sg(t.off_pass)}, run {sg(t.off_rush)}) · "
+            f"Defense {sg(t.defense)} (#{t.def_rank}: vs pass {sg(t.def_pass)}, vs run {sg(t.def_rush)})<br>"
+            f"Next: {t['next']} · QB {t.qb_name or 'unknown'} {sg(t.qb)} · Injuries {inj}<br>"
+            f"Opponents so far {sg(t.sos_played)} (#{t.sos_played_rank} hardest) · left {sg(t.sos_left)} · "
+            f"Trend {sg(t.trend)} since Week {pw['through_week'] - 4} (was #{t.rank_4wk})</div></div>")
+    with st.expander("What every number means", expanded=False):
+        st.markdown("\n".join(f"- **{k}:** {v}" for k, v in RANK_GLOSSARY))
+
+
+with tab_rank:
+    rk_page = page_for(PAGE_WEEKS[-1]) if PAGE_WEEKS else None
+    rk = rk_page.get("power") if rk_page else None
+    if rk and rk.get("teams") and "offense" in rk["teams"][0]:
+        rankings_view(rk)
+    else:
+        st.info("Rankings appear after the next weekly run.")
 
 with tab_research:
     if not PAGE_WEEKS:
