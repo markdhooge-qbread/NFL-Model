@@ -214,8 +214,8 @@ st_html(f"<div class='section'>🏈 NFL Game Flow Model · {SEASON} season</div>
         f"{SEASON - 1} early in the year. Model trained on {MODEL['seasons'][0]}–{MODEL['seasons'][1]} "
         f"({MODEL['games']:,} games).</div>")
 
-tab_bets, tab_top, tab_games, tab_record, tab_players, tab_model = st.tabs(
-    ["This week", "Top bet", "Games", "Record", "Players", "Model"])
+tab_bets, tab_games, tab_record, tab_research, tab_players, tab_model = st.tabs(
+    ["This week", "Games", "Record", "Research", "Players", "Model"])
 BETS = lv.load_bets(HERE / "bets.csv")
 
 
@@ -583,12 +583,16 @@ def page_view(page, week):
     P = df[df.tier != "PROP_REST"] if len(df) else df
     of = lambda k: P[P.tier == k] if len(P) else P
     bets, leans, props, watch, hold = (of(k) for k in ("BET", "LEAN", "PROP", "WATCH", "HOLD"))
+    # Game lines only on this tab (Mark 2026-12-15); props and watch totals are on the Research tab
+    n_top = sum(1 for g in (page.get("top") or {}).get("games", []) if g.get("pick"))
+    n_hold = len(hold.game.unique()) if len(hold) else 0
     st_html(f"<div class='card-title' style='font-size:26px'>Week {page['week']}</div>"
-            f"<div style='font-size:15px'><b>{len(bets)} bets</b>, <b>{len(leans)} leans</b>, "
-            f"{len(props)} research props (not plays) and <b>{len(watch)} game{'s' if len(watch) != 1 else ''} to watch</b>."
-            f"{' One game is on hold for a QB check.' if len(hold) else ''}</div>"
+            f"<div style='font-size:15px'><b>{n_top} top bet{'s' if n_top != 1 else ''}</b>, <b>{len(bets)} bets</b>, "
+            f"<b>{len(leans)} leans</b>."
+            f"{f' {n_hold} game(s) on hold for a QB check.' if n_hold else ''}</div>"
             f"<div class='meta'>Picks from the {page['run']} run. "
             f"{page.get('lines') or 'Lines are nflverse consensus, so check each against DraftKings.'}</div>")
+    top_view(page, week, compact=True)
     graded = P[P.tier.isin(["BET", "LEAN"])] if len(P) else P   # props are research only (Mark 2026-11-27)
     if len(graded):
         w, l, u = units(graded)
@@ -623,14 +627,24 @@ def page_view(page, week):
                      + (f"<div class='card-sub'>Picks in this game: {w_}-{l_} ({res}).</div>" if len(gp) else "")
                      + "</div>")
         st_html("<div class='section'>Played so far</div>" f"<div class='card' style='padding:4px'>{html}</div>")
-    for key, part, limit in (("BET", bets, None), ("LEAN", leans, None), ("PROP", props, 5), ("WATCH", watch, None)):
-        if not len(part):
-            continue
-        st_html(tier_head(key))
-        st_html(pick_rows_html(part.head(limit) if limit else part, meta))
-        if limit and len(part) > limit:
-            with st.expander(f"Show {len(part) - limit} more props"):
-                st_html(pick_rows_html(part.iloc[limit:], meta))
+    for key, part in (("BET", bets), ("LEAN", leans)):
+        if len(part):
+            st_html(tier_head(key))
+            st_html(pick_rows_html(part, meta))
+    # Thursday check: Thursday/Friday games re-run Thu 3:41 PM ET with final injuries (thursday/thursday_run.sh)
+    early = [g for g in page["games"] if pd.Timestamp(g["kick"]).dayofweek in (3, 4)]
+    if early:
+        tops = {g["game"]: g.get("pick") for g in (page.get("top") or {}).get("games", [])}
+        rows = ""
+        for g in early:
+            gp = P[(P.game == g["game"]) & P.tier.isin(["BET", "LEAN"])] if len(P) else P
+            txt = " · ".join(([f"Top bet {tops[g['game']]['pick']}"] if tops.get(g["game"]) else [])
+                             + [f"{r.tier} {r.pick}" for r in gp.itertuples()]) or "No game-line play."
+            rows += (f"<div class='bet-row'><b>{g['game'].replace('@', ' at ')}</b> <span class='card-sub'>· "
+                     f"{kick_txt(g['kick'])} · DK {home_spread(g)}, O/U {g['total']:g}</span><div class='card-sub'>{txt}</div></div>")
+        chk = page.get("early_checked")
+        st_html(f"<div class='section'>Thursday check <span class='card-sub'>· {'checked ' + chk if chk else 're-run Thu 3:41 PM ET'}</span></div>"
+                f"<div class='card' style='padding:4px'>{rows}</div>")
     if len(hold):
         st_html(tier_head("HOLD"))
         st_html("".join(f"<div class='bet-row'><b>{gk}: confirm QB</b><div class='card-sub'>Listed QB did not start "
@@ -640,17 +654,18 @@ def page_view(page, week):
                 "(83-56 ATS since 2015), 15+ mph outdoor wind unders (118-96), and 6-point teaser legs on small "
                 "underdogs (77% of legs won). <b>Lean:</b> Sunday and Monday night unders (224-183 overall, 46-50 "
                 "since 2024) and coach fades (one coach has beaten the spread by 5+ points on average over 3+ meetings "
-                "with the other, so take the other side; 56-57% in 2010-17 and 2018-25, never a Top bet). <b>Props are research only, not plays:</b> each DK prop is judged on its chance "
-                "of clearing the DK line in a typical game and tracked until that record is positive under the written rule. "
-                "<b>Stakes:</b> 1u bets, 0.5u leans and 2-team teasers, 0.25u props (paper), max 2 overs per game. "
-                "<b>Watch:</b> model total 7+ points off the market; 113-111 over 11 seasons, never bets. "
+                "with the other, so take the other side; 56-57% in 2010-17 and 2018-25, never a Top bet). <b>Top bet:</b> at most one per game, injury gap or 15+ mph wind under, "
+                "only when its win rate beats the DK price by 2+ points. <b>Thursday check:</b> Thursday and holiday Friday games "
+                "are re-run Thursday 3:41 PM ET with final injuries. <b>Stakes:</b> 1u bets, 0.5u leans and 2-team teasers. "
+                "<b>Research tab:</b> props (research only, 0.25u paper), watch totals, every matchup angle and power rankings, "
+                "all still logged and graded. "
                 "<b>Hold:</b> the listed QB did not start the team's last game. <b>Live status:</b> now = current "
                 "number, pace = now plus the model's projection for the time left. Teaser legs are graded on the "
                 "teased number.</div>")
     return df
 
 
-def page_game_html(page, key, graded=None):
+def page_game_html(page, key, graded=None, all_angles=False):
     """Angles, QBs, model total and picks for one game, as on the web page's Games tab."""
     meta = {g["game"]: g for g in page["games"]}
     gm = meta.get(key)
@@ -658,9 +673,10 @@ def page_game_html(page, key, graded=None):
         return ""
     out = (f"<div class='meta'>QBs {gm['qbs']} · DK {home_spread(gm)}, O/U {gm['total']:g} · model total "
            f"{gm['model_total']} ({gm['model_total'] - gm['total']:+.1f} vs market)</div>")
-    ang = [a for a in page["angles"] if a["game"] == key]
+    ang = [a for a in page["angles"] if a["game"] == key
+           and (all_angles or a.get("kind") == "injury" or a.get("evidence") == "Held before")]
     if ang:
-        out += "<div class='section'>Matchup angles</div>"
+        out += "<div class='section'>" + ("Matchup angles" if all_angles else "Key players out and angles that held up") + "</div>"
         for a in ang:
             to = " · ".join(x for x in [f"Points to {a['points_to']}" if a.get("points_to") and a["points_to"] != "No side" else "",
                                         f"Prop: {a['props']}" if a.get("props") else ""] if x)
@@ -675,10 +691,64 @@ def page_game_html(page, key, graded=None):
                     + (f"<div class='card-sub'>{to}</div>" if to else "")
                     + (f"<div class='card-sub'>{ck['text']}</div>" if ck.get("text") else "") + "</div>")
     if graded is not None and len(graded):
-        gp = graded[graded.game == key]
+        gp = graded[(graded.game == key) & graded.tier.isin(["BET", "LEAN"])]
         if len(gp):
-            out += "<div class='section'>Model picks</div>" + pick_rows_html(gp, meta, show_game=False)
+            out += "<div class='section'>Game-line plays</div>" + pick_rows_html(gp, meta, show_game=False)
     return f"<div class='card'>{out}</div>"
+
+
+def top_view(page, week, compact=False):
+    """At most one bet per game (topbets/top_bet.py, page json 'top'), graded live. Same picks as the web page."""
+    tb = page.get("top") if page else None
+    if not tb:
+        st.info("No top-bet run for this week yet.")
+        return
+    try:
+        espn = week_games(SEASON, week)
+    except Exception:  # noqa: BLE001
+        espn = {}
+    picks = [g for g in tb["games"] if g.get("pick")]
+    r = tb["record"]
+    if compact and not picks:
+        st_html(f"<div class='section'><span class='badge hit'>TOP</span> Top bet <span class='card-sub'>· since {r['since']}: "
+                f"{r['w']}-{r['l']}{'-' + str(r['p']) if r['p'] else ''}</span></div>"
+                "<div class='meta'>No top bet this week.</div>")
+        return
+    if not compact:
+        st_html(f"<div class='card-title' style='font-size:22px'>{len(picks)} top bet{'s' if len(picks) != 1 else ''} "
+            f"in {len(tb['games'])} games</div>"
+            f"<div class='meta'>One bet per game at most, only when a signal that held on seasons it was not built on "
+            f"fires and its win rate beats the DraftKings price by {tb['min_edge'] * 100:.0f}+ points: the injury gap with "
+            f"the healthier team favored, or 15+ mph wind unders. Most games should have none. Everything on the other "
+            f"tabs is still tracked.</div>"
+            f"<div class='meta'>Top-bet record (logged separately since {r['since']}): {r['w']}-{r['l']}"
+            f"{'-' + str(r['p']) if r['p'] else ''} from {r['logged']} logged.</div>")
+    out = ""
+    for g in picks:
+        p, e = g["pick"], espn.get(g["game"])
+        pk = {"game": g["game"], "pick": p["pick"], "cat": p["cat"], "tier": "BET", "why": p["why"], "kick": g["kick"]}
+        res = pg.grade_pick(pk, e, None, team_model(g["game"], e) if e is not None and e["state"] != "pre" else None)
+        status = {"win": "won", "loss": "lost", "push": "push"}.get(p.get("result"), res["status"])
+        cls, lab = STATUS_LOOK[status]
+        color = {"hit": "#22c55e", "miss": "#ef4444"}.get(cls, "#475569")
+        when = e["detail"] if e is not None and e["state"] != "pre" else kick_txt(g["kick"])
+        live = f"<div class='bet-stats'>{res['text']}</div>" if e is not None and e["state"] != "pre" and res.get("text") else ""
+        out += (f"<div class='bet-row' style='border-left:4px solid {color}'>"
+                f"<div class='bet-top'><span><b>{p['pick']} ({p['odds']:+d})</b></span><span class='badge {cls}'>{lab}</span></div>"
+                f"{live}<div class='card-sub'>{p['why']}</div>"
+                f"<div class='card-sub'>{g['game']} · {when} · edge {p['edge'] * 100:+.1f} pts vs DK"
+                f"{' · ' + p['hold'] if p.get('hold') else ''}</div></div>")
+    if out:
+        st_html(f"<div class='section'><span class='badge hit'>TOP</span> Top bet <span class='card-sub'>· since {r['since']}: "
+                f"{r['w']}-{r['l']}{'-' + str(r['p']) if r['p'] else ''}</span></div>"
+                f"<div class='card' style='padding:4px'>{out}</div>")
+    if compact:
+        return
+    rest = "".join(f"<div class='bet-row'><b>{g['game'].replace('@', ' at ')}</b>"
+                   f"<div class='card-sub'>{g.get('near') or 'No top bet.'}</div></div>"
+                   for g in tb["games"] if not g.get("pick"))
+    if rest:
+        st_html(f"<div class='section'>No top bet</div><div class='card' style='padding:4px'>{rest}</div>")
 
 
 with tab_bets:
@@ -742,69 +812,68 @@ with tab_bets:
         else:
             bets_board()
 
-def top_view(page, week):
-    """At most one bet per game (topbets/top_bet.py, page json 'top'), graded live. Same picks as the web page."""
-    tb = page.get("top") if page else None
-    if not tb:
-        st.info("No top-bet run for this week yet.")
-        return
-    try:
-        espn = week_games(SEASON, week)
-    except Exception:  # noqa: BLE001
-        espn = {}
-    picks = [g for g in tb["games"] if g.get("pick")]
-    r = tb["record"]
-    st_html(f"<div class='card-title' style='font-size:22px'>{len(picks)} top bet{'s' if len(picks) != 1 else ''} "
-            f"in {len(tb['games'])} games</div>"
-            f"<div class='meta'>One bet per game at most, only when a signal that held on seasons it was not built on "
-            f"fires and its win rate beats the DraftKings price by {tb['min_edge'] * 100:.0f}+ points: the injury gap with "
-            f"the healthier team favored, or 15+ mph wind unders. Most games should have none. Everything on the other "
-            f"tabs is still tracked.</div>"
-            f"<div class='meta'>Top-bet record (logged separately since {r['since']}): {r['w']}-{r['l']}"
-            f"{'-' + str(r['p']) if r['p'] else ''} from {r['logged']} logged.</div>")
-    out = ""
-    for g in picks:
-        p, e = g["pick"], espn.get(g["game"])
-        pk = {"game": g["game"], "pick": p["pick"], "cat": p["cat"], "tier": "BET", "why": p["why"], "kick": g["kick"]}
-        res = pg.grade_pick(pk, e, None, team_model(g["game"], e) if e is not None and e["state"] != "pre" else None)
-        status = {"win": "won", "loss": "lost", "push": "push"}.get(p.get("result"), res["status"])
-        cls, lab = STATUS_LOOK[status]
-        color = {"hit": "#22c55e", "miss": "#ef4444"}.get(cls, "#475569")
-        when = e["detail"] if e is not None and e["state"] != "pre" else kick_txt(g["kick"])
-        live = f"<div class='bet-stats'>{res['text']}</div>" if e is not None and e["state"] != "pre" and res.get("text") else ""
-        out += (f"<div class='bet-row' style='border-left:4px solid {color}'>"
-                f"<div class='bet-top'><span><b>{p['pick']} ({p['odds']:+d})</b></span><span class='badge {cls}'>{lab}</span></div>"
-                f"{live}<div class='card-sub'>{p['why']}</div>"
-                f"<div class='card-sub'>{g['game']} · {when} · edge {p['edge'] * 100:+.1f} pts vs DK"
-                f"{' · ' + p['hold'] if p.get('hold') else ''}</div></div>")
-    if out:
-        st_html("<div class='section'><span class='badge hit'>TOP</span> Top bets</div>"
-                f"<div class='card' style='padding:4px'>{out}</div>")
-    rest = "".join(f"<div class='bet-row'><b>{g['game'].replace('@', ' at ')}</b>"
-                   f"<div class='card-sub'>{g.get('near') or 'No top bet.'}</div></div>"
-                   for g in tb["games"] if not g.get("pick"))
-    if rest:
-        st_html(f"<div class='section'>No top bet</div><div class='card' style='padding:4px'>{rest}</div>")
+def research_view(page, week):
+    """Props (research only), watch totals, every matchup angle and power rankings: still logged, not plays."""
+    meta = {g["game"]: g for g in page["games"]}
+    df, _ = grade_page(page, week)
+    st_html("<div class='meta'>Not plays. Everything here is still logged and graded so it can earn its way back "
+            "onto This week.</div>")
+    props = df[df.tier == "PROP"] if len(df) else df
+    watch = df[df.tier == "WATCH"] if len(df) else df
+    pr = [r for r in page.get("clv") or [] if r["tier"] in ("RESEARCH", "PROP")]
+    st_html(tier_head("PROP") + "".join(
+        f"<div class='meta'>Season: <b>{r['W']}-{r['L']}</b>, {r['units']:+.2f}u at 0.25u paper stakes, avg CLV "
+        f"{r['avg_clv_pts']:+.2f} pts.</div>" for r in pr)
+        + "<div class='meta'>Live only after 100+ graded props are profitable at DK prices with CLV &gt;= 0 "
+          "(model spec Part 3).</div>")
+    if len(props):
+        st_html(pick_rows_html(props.head(10), meta))
+        if len(props) > 10:
+            with st.expander(f"Show {len(props) - 10} more props"):
+                st_html(pick_rows_html(props.iloc[10:], meta))
+    if len(watch):
+        st_html(tier_head("WATCH"))
+        st_html(pick_rows_html(watch, meta))
+    ga = [g["game"] for g in page["games"] if any(a["game"] == g["game"] for a in page["angles"])]
+    if ga:
+        st_html("<div class='section'>Matchup angles <span class='card-sub'>· context, not bets</span></div>")
+        for key in ga:
+            n = sum(1 for a in page["angles"] if a["game"] == key)
+            with st.expander(f"{key.replace('@', ' at ')} · {n} angles"):
+                st_html(page_game_html(page, key, None, all_angles=True))
+    pw = page.get("power")
+    if pw and pw.get("teams"):
+        st_html(f"<div class='section'>Power rankings through Week {pw['through_week']} <span class='card-sub'>· "
+                "reference only</span></div>")
+        st.dataframe(pd.DataFrame(pw["teams"])[["rank", "team", "power", "results", "market", "gap"]].rename(
+            columns={"rank": "#", "team": "Team", "power": "Power", "results": "By results", "market": "By lines",
+                     "gap": "Gap"}), width="stretch", hide_index=True)
+        st_html(f"<div class='meta'>Points vs an average team on a neutral field; home field is about {pw['hfa']}. "
+                "Tested 2020-26, these did not beat Monday or closing lines (47-51% ATS).</div>")
 
 
-with tab_top:
+with tab_research:
     if not PAGE_WEEKS:
-        st.info("No top bets for this season yet.")
+        st.info("No research for this season yet.")
     else:
-        tweek = st.selectbox("Week", PAGE_WEEKS, index=len(PAGE_WEEKS) - 1, key="top_week")
+        rweek = st.selectbox("Week", PAGE_WEEKS, index=len(PAGE_WEEKS) - 1, key="research_week")
 
         @st.fragment(run_every=60)
-        def top_board():
-            top_view(page_for(tweek), tweek)
+        def research_board():
+            research_view(page_for(rweek), rweek)
 
-        top_board()
+        research_board()
 
 with tab_record:
     rec_page = page_for(PAGE_WEEKS[-1]) if PAGE_WEEKS else None
     if rec_page is not None:
         rr = rec_page["record"]
         st_html("<div class='section'>Season to date</div>")
-        st.dataframe(pd.DataFrame(rr["rows"], columns=["Type", f"{SEASON} so far", "Long-run rate"]), width="stretch",
+        rows = [r for r in rr["rows"] if "prop" not in r[0].lower()] + [r for r in rr["rows"] if "prop" in r[0].lower()]
+        tr = (rec_page.get("top") or {}).get("record")
+        if tr:
+            rows = [["Top bet", f"{tr['w']}-{tr['l']}" + (f"-{tr['p']}" if tr["p"] else ""), "injury 59.7% / wind 55.1%"]] + rows
+        st.dataframe(pd.DataFrame(rows, columns=["Type", f"{SEASON} so far", "Long-run rate"]), width="stretch",
                      hide_index=True)
         st_html(f"<div class='meta'>Tracking started Week 11 (graded through Week {rr['through_week']}). Long-run rates "
                 "come from 2015-26 backtests and are what each tier is judged against. Same table as the web page.</div>")
@@ -844,7 +913,8 @@ with tab_games:
     gweek = c1.selectbox("Week", weeks, index=weeks.index(default_week), key="games_week")
     gshow = c2.radio("Show", ["All", "Live now", "Has picks"], horizontal=True, key="games_show")
     st_html("<div class='meta'>Model preview until kickoff, then the live score with actual vs model by quarter. "
-            "Open a game for its matchup angles and picks, graded live.</div>")
+            "Open a game for key players out, angles that held up and game-line plays, graded live. All angles and props "
+            "are on the Research tab.</div>")
 
     @st.fragment(run_every=60)
     def games_board():
@@ -860,7 +930,7 @@ with tab_games:
         graded = None
         if gpage is not None:
             graded, _ = grade_page(gpage, int(gweek))
-            picks = graded[graded.tier != "PROP_REST"] if len(graded) else graded
+            picks = graded[graded.tier.isin(["BET", "LEAN"])] if len(graded) else graded
         extra = lambda key: page_game_html(gpage, key, graded) if gpage is not None else ""
         now = pd.Timestamp.now(tz=EST)
         n_live = sum(1 for g in espn.values() if g["state"] == "in")
