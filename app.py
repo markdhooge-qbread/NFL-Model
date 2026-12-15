@@ -665,6 +665,19 @@ def page_view(page, week):
     return df
 
 
+def fav_txt(game, hs):
+    if hs is None:
+        return "-"
+    a, h = game.split("@")
+    return "pick'em" if hs == 0 else f"{h} by {-hs:g}" if hs < 0 else f"{a} by {hs:g}"
+
+
+def gap_line(x):
+    src = "" if x.get("line_source") == "DK" else " (consensus, DK not pulled yet)"
+    op = "" if x.get("open") is None else (" · same as open" if x["open"] == x["line"] else f" · opened {fav_txt(x['game'], x['open'])}")
+    return f"ratings {fav_txt(x['game'], x['rating_home_spread'])} · DK now {fav_txt(x['game'], x['line'])}{src}{op}"
+
+
 def page_game_html(page, key, graded=None, all_angles=False):
     """Angles, QBs, model total and picks for one game, as on the web page's Games tab."""
     meta = {g["game"]: g for g in page["games"]}
@@ -673,6 +686,10 @@ def page_game_html(page, key, graded=None, all_angles=False):
         return ""
     out = (f"<div class='meta'>QBs {gm['qbs']} · DK {home_spread(gm)}, O/U {gm['total']:g} · model total "
            f"{gm['model_total']} ({gm['model_total'] - gm['total']:+.1f} vs market)</div>")
+    gx = next((x for x in (page.get("power") or {}).get("gaps") or [] if x["game"] == key), None)
+    if gx:
+        out += (f"<div class='meta'>Power ratings: {gap_line(gx)} · gap {gx['gap']:.1f}"
+                + (" · <b>GAP: look closer (WATCH, not a bet)</b>" if gx["flag"] else "") + "</div>")
     ang = [a for a in page["angles"] if a["game"] == key
            and (all_angles or a.get("kind") == "injury" or a.get("evidence") == "Held before")]
     if ang:
@@ -878,6 +895,17 @@ def rankings_view(pw):
         "offense": "Offense", "defense": "Defense", "off_pass": "Off pass", "off_rush": "Off run", "def_pass": "Def pass",
         "def_rush": "Def run", "qb": "QB", "injuries": "Injuries", "scores": "By scores", "lines": "By lines",
         "plays": "By plays", "sos_played": "Opp. so far", "sos_left": "Opp. left", "trend": "Trend"})
+    gaps = pw.get("gaps") or []
+    if gaps:
+        fl = [x for x in gaps if x["flag"]]
+        st_html(f"<div class='section'>Rating vs line gaps, Week {pw['next_week']} <span class='card-sub'>· "
+                f"{pw['gap_cut']:g}+ points · WATCH, not bets</span></div>"
+                "<div class='meta'>Games where the ratings (plus home field) and the DK spread differ by "
+                f"{pw['gap_cut']:g}+ points: a place to look closer. Tested 2023-26, gaps of 1.5, 2, 3 or 4+ points all "
+                "went 47-50% against the spread; the line tended to move about 0.4 points toward the ratings by kickoff.</div>"
+                + ("".join(f"<div class='meta'><b>{x['game'].replace('@', ' at ')}</b>: ratings like <b>{x['likes']}</b>, "
+                           f"gap {x['gap']:.1f} · {gap_line(x)}" + (f" · {x['result']}" if x.get("result") else "") + "</div>"
+                           for x in fl) or f"<div class='meta'>No game has a gap of {pw['gap_cut']:g}+ points.</div>"))
     st.dataframe(view, width="stretch", hide_index=True, height=35 * 33 + 3)
     team = st.selectbox("Team breakdown", T.team.tolist(), key="rank_team")
     t = T[T.team == team].iloc[0]
