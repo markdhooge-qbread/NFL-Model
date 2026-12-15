@@ -576,6 +576,35 @@ def final_grade(gm, e):
     return txt
 
 
+def open_gaps_html(page, meta):
+    """Biggest gaps vs the opening line: power-rating spreads (3+) and model totals (3+). Look closer, not bets."""
+    pw = page.get("power") or {}
+    gs = [x for x in pw.get("gaps") or [] if x["game"] in meta]
+    if not gs:
+        return ""
+    rows = [f"<div class='bet-row'><b>Spread: {x['game'].replace('@', ' at ')}</b> · ratings like <b>{x['likes']}</b>, gap "
+            f"{x['gap']:.1f}<div class='card-sub'>{gap_line(x)}" + (f" · {x['result']}" if x.get("result") else "") + "</div></div>"
+            for x in [x for x in gs if x["flag"]][:5]]
+    tt = []
+    for x in gs:
+        g = meta[x["game"]]; base = x.get("open_total") if x.get("open_total") is not None else x.get("total_now")
+        if g.get("model_total") is not None and base is not None and abs(g["model_total"] - base) >= 3:
+            tt.append((abs(g["model_total"] - base), x, g, base))
+    for d, x, g, base in sorted(tt, key=lambda t: -t[0])[:5]:
+        side = "over" if g["model_total"] > base else "under"
+        rows.append(f"<div class='bet-row'><b>Total: {x['game'].replace('@', ' at ')}</b> · model {side}, gap {d:.1f}"
+                    f"<div class='card-sub'>model {g['model_total']} · {'opened' if x.get('open_total') is not None else 'consensus'} "
+                    f"{base:g}" + (f" · now {x['total_now']:g}" if x.get('total_now') not in (None, base) else "")
+                    + (" · 7+ = watch-total tier" if d >= 7 else "") + "</div></div>")
+    if not rows:
+        return ""
+    return ("<div class='section'>Biggest gaps vs opening line <span class='card-sub'>· WATCH: look closer, not bets</span></div>"
+            f"<div class='card' style='padding:4px'>{''.join(rows)}</div>"
+            f"<div class='meta'>Spreads: power ratings vs the opening DK line, {pw.get('gap_cut', 3):g}+ pts (2023-26 ~48% ATS; line "
+            "drifted ~0.4 pts toward the ratings). Totals: model total vs the opening total, 3+ pts (7+ gaps went 113-111 vs "
+            "closing lines over 11 seasons). Full list on the Rankings tab.</div>")
+
+
 def page_view(page, week):
     meta = {g["game"]: g for g in page["games"]}
     df, espn = grade_page(page, week)
@@ -631,6 +660,7 @@ def page_view(page, week):
         if len(part):
             st_html(tier_head(key))
             st_html(pick_rows_html(part, meta))
+    st_html(open_gaps_html(page, meta))
     # Thursday check: Thursday/Friday games re-run Thu 3:41 PM ET with final injuries (thursday/thursday_run.sh)
     early = [g for g in page["games"] if pd.Timestamp(g["kick"]).dayofweek in (3, 4)]
     if early:
