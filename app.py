@@ -214,8 +214,8 @@ st_html(f"<div class='section'>🏈 NFL Game Flow Model · {SEASON} season</div>
         f"{SEASON - 1} early in the year. Model trained on {MODEL['seasons'][0]}–{MODEL['seasons'][1]} "
         f"({MODEL['games']:,} games).</div>")
 
-tab_bets, tab_games, tab_record, tab_research, tab_players, tab_model = st.tabs(
-    ["This week", "Games", "Record", "Research", "Players", "Model"])
+tab_bets, tab_games, tab_record, tab_rank, tab_research, tab_players, tab_model = st.tabs(
+    ["This week", "Games", "Record", "Rankings", "Research", "Players", "Model"])
 BETS = lv.load_bets(HERE / "bets.csv")
 
 
@@ -576,6 +576,35 @@ def final_grade(gm, e):
     return txt
 
 
+def open_gaps_html(page, meta):
+    """Biggest gaps vs the opening line: power-rating spreads (3+) and model totals (3+). Look closer, not bets."""
+    pw = page.get("power") or {}
+    gs = [x for x in pw.get("gaps") or [] if x["game"] in meta]
+    if not gs:
+        return ""
+    rows = [f"<div class='bet-row'><b>Spread: {x['game'].replace('@', ' at ')}</b> · ratings like <b>{x['likes']}</b>, gap "
+            f"{x['gap']:.1f}<div class='card-sub'>{gap_line(x)}" + (f" · {x['result']}" if x.get("result") else "") + "</div></div>"
+            for x in [x for x in gs if x["flag"]][:5]]
+    tt = []
+    for x in gs:
+        g = meta[x["game"]]; base = x.get("open_total") if x.get("open_total") is not None else x.get("total_now")
+        if g.get("model_total") is not None and base is not None and abs(g["model_total"] - base) >= 3:
+            tt.append((abs(g["model_total"] - base), x, g, base))
+    for d, x, g, base in sorted(tt, key=lambda t: -t[0])[:5]:
+        side = "over" if g["model_total"] > base else "under"
+        rows.append(f"<div class='bet-row'><b>Total: {x['game'].replace('@', ' at ')}</b> · model {side}, gap {d:.1f}"
+                    f"<div class='card-sub'>model {g['model_total']} · {'opened' if x.get('open_total') is not None else 'consensus'} "
+                    f"{base:g}" + (f" · now {x['total_now']:g}" if x.get('total_now') not in (None, base) else "")
+                    + (" · 7+ = watch-total tier" if d >= 7 else "") + "</div></div>")
+    if not rows:
+        return ""
+    return ("<div class='section'>Biggest gaps vs opening line <span class='card-sub'>· WATCH: look closer, not bets</span></div>"
+            f"<div class='card' style='padding:4px'>{''.join(rows)}</div>"
+            f"<div class='meta'>Spreads: This week ratings (power + QB + injuries) vs the opening DK line, {pw.get('gap_cut', 3):g}+ pts (2023-26 ~48% ATS; line "
+            "drifted ~0.4 pts toward the ratings). Totals: model total vs the opening total, 3+ pts (7+ gaps went 113-111 vs "
+            "closing lines over 11 seasons). Full list on the Rankings tab.</div>")
+
+
 def page_view(page, week):
     meta = {g["game"]: g for g in page["games"]}
     df, espn = grade_page(page, week)
@@ -631,6 +660,7 @@ def page_view(page, week):
         if len(part):
             st_html(tier_head(key))
             st_html(pick_rows_html(part, meta))
+    st_html(open_gaps_html(page, meta))
     # Thursday check: Thursday/Friday games re-run Thu 3:41 PM ET with final injuries (thursday/thursday_run.sh)
     early = [g for g in page["games"] if pd.Timestamp(g["kick"]).dayofweek in (3, 4)]
     if early:
@@ -657,12 +687,25 @@ def page_view(page, week):
                 "with the other, so take the other side; 56-57% in 2010-17 and 2018-25, never a Top bet). <b>Top bet:</b> at most one per game, injury gap or 15+ mph wind under, "
                 "only when its win rate beats the DK price by 2+ points. <b>Thursday check:</b> Thursday and holiday Friday games "
                 "are re-run Thursday 3:41 PM ET with final injuries. <b>Stakes:</b> 1u bets, 0.5u leans and 2-team teasers. "
-                "<b>Research tab:</b> props (research only, 0.25u paper), watch totals, every matchup angle and power rankings, "
+                "<b>Rankings tab:</b> all 32 teams in points (reference only). <b>Research tab:</b> props (research only, 0.25u paper), watch totals, every matchup angle, "
                 "all still logged and graded. "
                 "<b>Hold:</b> the listed QB did not start the team's last game. <b>Live status:</b> now = current "
                 "number, pace = now plus the model's projection for the time left. Teaser legs are graded on the "
                 "teased number.</div>")
     return df
+
+
+def fav_txt(game, hs):
+    if hs is None:
+        return "-"
+    a, h = game.split("@")
+    return "pick'em" if hs == 0 else f"{h} by {-hs:g}" if hs < 0 else f"{a} by {hs:g}"
+
+
+def gap_line(x):
+    src = "" if x.get("line_source") == "DK" else " (consensus, DK not pulled yet)"
+    op = "" if x.get("open") is None else (" · same as open" if x["open"] == x["line"] else f" · opened {fav_txt(x['game'], x['open'])}")
+    return f"ratings {fav_txt(x['game'], x['rating_home_spread'])} · DK now {fav_txt(x['game'], x['line'])}{src}{op}"
 
 
 def page_game_html(page, key, graded=None, all_angles=False):
@@ -673,6 +716,10 @@ def page_game_html(page, key, graded=None, all_angles=False):
         return ""
     out = (f"<div class='meta'>QBs {gm['qbs']} · DK {home_spread(gm)}, O/U {gm['total']:g} · model total "
            f"{gm['model_total']} ({gm['model_total'] - gm['total']:+.1f} vs market)</div>")
+    gx = next((x for x in (page.get("power") or {}).get("gaps") or [] if x["game"] == key), None)
+    if gx:
+        out += (f"<div class='meta'>Power ratings: {gap_line(gx)} · gap {gx['gap']:.1f}"
+                + (" · <b>GAP: look closer (WATCH, not a bet)</b>" if gx["flag"] else "") + "</div>")
     ang = [a for a in page["angles"] if a["game"] == key
            and (all_angles or a.get("kind") == "injury" or a.get("evidence") == "Held before")]
     if ang:
@@ -841,16 +888,82 @@ def research_view(page, week):
             n = sum(1 for a in page["angles"] if a["game"] == key)
             with st.expander(f"{key.replace('@', ' at ')} · {n} angles"):
                 st_html(page_game_html(page, key, None, all_angles=True))
-    pw = page.get("power")
-    if pw and pw.get("teams"):
-        st_html(f"<div class='section'>Power rankings through Week {pw['through_week']} <span class='card-sub'>· "
-                "reference only</span></div>")
-        st.dataframe(pd.DataFrame(pw["teams"])[["rank", "team", "power", "results", "market", "gap"]].rename(
-            columns={"rank": "#", "team": "Team", "power": "Power", "results": "By results", "market": "By lines",
-                     "gap": "Gap"}), width="stretch", hide_index=True)
-        st_html(f"<div class='meta'>Points vs an average team on a neutral field; home field is about {pw['hfa']}. "
-                "Tested 2020-26, these did not beat Monday or closing lines (47-51% ATS).</div>")
+    if page.get("power"):
+        st_html("<div class='meta'>Power rankings moved to their own tab: Rankings.</div>")
 
+
+RANK_GLOSSARY = [
+    ("Power", "The main ranking. Average of a rating from final scores (margins capped at 17) and one from the point "
+              "spreads of games already played, both adjusted for opponents. Recent games count more (10 weeks ago = half)."),
+    ("This week", "Power plus the starting QB and the latest injury report. Use it for a rough spread."),
+    ("By scores", "Points scored minus allowed, adjusted for opponents."),
+    ("By lines", "What the market thinks: the rating that best explains the closing spreads of games played. A big gap "
+                 "between scores and lines often means close-game luck or a change (QB, injuries) the market has priced in."),
+    ("By plays (EPA)", "Expected points added on every pass and run, opponent-adjusted, garbage time removed. Less noisy than the score."),
+    ("Offense / Defense", "The EPA rating split into points per game: offense = passing + running; defense = points saved "
+                          "against the pass + against the run (+ is good)."),
+    ("QB", "The listed starter's EPA per dropback (shrunk toward the team's level when he has few snaps) vs the passing the "
+           "team has had over the rating window, times 34 dropbacks. A backup usually shows as a minus."),
+    ("Injuries", "Non-QB players Out or Doubtful on the final report, weighted by snaps and position, x 0.41 points each, "
+                 "vs an average team that week. IR players are already in the results. Filled in on the Saturday run."),
+    ("Opp. so far / left", "Average power of opponents already played / still to play (+ = tough schedule)."),
+    ("Trend", "Power now minus power 4 weeks ago."),
+]
+
+
+def rankings_view(pw):
+    """All 32 teams in points vs an average team on a neutral field (reference only, not picks)."""
+    T = pd.DataFrame(pw["teams"])
+    st_html(f"<div class='section'>Power rankings through Week {pw['through_week']} <span class='card-sub'>· "
+            "reference only, not picks</span></div>"
+            "<div class='meta'>Points per game vs an average NFL team on a neutral field (+3.0 = 3 points better). "
+            f"Rough spread = one team's <b>This week</b> minus the other's, plus about {pw['hfa']} for home field. "
+            "Tested on 2020-26 games these ratings did not beat Monday or closing lines (47-51% ATS).</div>")
+    view = T[["rank", "team", "record", "tier", "power", "now", "offense", "defense", "off_pass", "off_rush", "def_pass",
+              "def_rush", "qb", "injuries", "scores", "lines", "plays", "sos_played", "sos_left", "trend"]].rename(columns={
+        "rank": "#", "team": "Team", "record": "W-L", "tier": "Tier", "power": "Power", "now": "This week",
+        "offense": "Offense", "defense": "Defense", "off_pass": "Off pass", "off_rush": "Off run", "def_pass": "Def pass",
+        "def_rush": "Def run", "qb": "QB", "injuries": "Injuries", "scores": "By scores", "lines": "By lines",
+        "plays": "By plays", "sos_played": "Opp. so far", "sos_left": "Opp. left", "trend": "Trend"})
+    gaps = pw.get("gaps") or []
+    if gaps:
+        fl = [x for x in gaps if x["flag"]]
+        st_html(f"<div class='section'>Rating vs line gaps, Week {pw['next_week']} <span class='card-sub'>· "
+                f"{pw['gap_cut']:g}+ points · WATCH, not bets</span></div>"
+                "<div class='meta'>Games where the This week ratings (power + QB + injuries, plus home field) and the opening DK spread differ by "
+                f"{pw['gap_cut']:g}+ points: a place to look closer. Tested 2023-26, gaps of 1.5, 2, 3 or 4+ points all "
+                "went 47-50% against the spread; the line tended to move about 0.4 points toward the ratings by kickoff.</div>"
+                + ("".join(f"<div class='meta'><b>{x['game'].replace('@', ' at ')}</b>: ratings like <b>{x['likes']}</b>, "
+                           f"gap {x['gap']:.1f} · {gap_line(x)}" + (f" · {x['result']}" if x.get("result") else "") + "</div>"
+                           for x in fl) or f"<div class='meta'>No game has a gap of {pw['gap_cut']:g}+ points.</div>"))
+    st.dataframe(view, width="stretch", hide_index=True, height=35 * 33 + 3)
+    team = st.selectbox("Team breakdown", T.team.tolist(), key="rank_team")
+    t = T[T.team == team].iloc[0]
+    sg = lambda v: "-" if v is None or pd.isna(v) else f"{v:+.1f}"
+    gap = t.scores - t.lines
+    read = ("Scores and betting lines agree." if abs(gap) < 1.5 else
+            f"Scores ({sg(t.scores)}) rate them above the lines ({sg(t.lines)})." if gap > 0 else
+            f"The lines ({sg(t.lines)}) rate them above their scores ({sg(t.scores)}).")
+    inj = (f"{sg(t.injuries)}" + (f" ({', '.join(t.inj_out)} out)" if t.inj_out else "")) if pw.get("injury_week") else \
+        f"Week {pw['next_week']} report not out yet"
+    st_html(f"<div class='card'><div class='card-title'>#{t['rank']} {team} ({t.record}) · {t.tier}</div>"
+            f"<div class='meta'>Power <b>{sg(t.power)}</b> · This week <b>{sg(t.now)}</b> (#{t.now_rank}) · {read}<br>"
+            f"Offense {sg(t.offense)} (#{t.off_rank}: pass {sg(t.off_pass)}, run {sg(t.off_rush)}) · "
+            f"Defense {sg(t.defense)} (#{t.def_rank}: vs pass {sg(t.def_pass)}, vs run {sg(t.def_rush)})<br>"
+            f"Next: {t['next']} · QB {t.qb_name or 'unknown'} {sg(t.qb)} · Injuries {inj}<br>"
+            f"Opponents so far {sg(t.sos_played)} (#{t.sos_played_rank} hardest) · left {sg(t.sos_left)} · "
+            f"Trend {sg(t.trend)} since Week {pw['through_week'] - 4} (was #{t.rank_4wk})</div></div>")
+    with st.expander("What every number means", expanded=False):
+        st.markdown("\n".join(f"- **{k}:** {v}" for k, v in RANK_GLOSSARY))
+
+
+with tab_rank:
+    rk_page = page_for(PAGE_WEEKS[-1]) if PAGE_WEEKS else None
+    rk = rk_page.get("power") if rk_page else None
+    if rk and rk.get("teams") and "offense" in rk["teams"][0]:
+        rankings_view(rk)
+    else:
+        st.info("Rankings appear after the next weekly run.")
 
 with tab_research:
     if not PAGE_WEEKS:
