@@ -566,7 +566,7 @@ def final_grade(gm, e):
     ou = ("Over" if tot > gm["total"] else "Under" if tot < gm["total"] else "Push") + f" {gm['total']:g}"
     txt = f"DK {home_spread(gm)}, O/U {gm['total']:g}: {line}, {ou}."
     ms = gm.get("model_spread")
-    if ms is not None:
+    if pd.notna(ms) and pd.notna(gm.get("model_total")):
         side = h if ms < gm["spread"] else a
         ok = "push" if c == 0 else ("right" if (c > 0) == (side == h) else "wrong")
         tside = "Over" if gm["model_total"] > gm["total"] else "Under"
@@ -614,11 +614,15 @@ def page_view(page, week):
     bets, leans, props, watch, hold = (of(k) for k in ("BET", "LEAN", "PROP", "WATCH", "HOLD"))
     # Game lines only on this tab (Mark 2026-12-15); props and watch totals are on the Research tab
     n_top = sum(1 for g in (page.get("top") or {}).get("games", []) if g.get("pick"))
-    n_hold = len(hold.game.unique()) if len(hold) else 0
+    # Games on hold: a held pick, or a QB / resting-starters note on a game that has no pick yet
+    hold_notes = {g["game"]: " ".join(n["text"] for n in g.get("notes") or [] if n["kind"] == "hold")
+                  for g in page["games"] if not g.get("final")}
+    hold_games = list(dict.fromkeys((list(hold.game.unique()) if len(hold) else []) + [k for k, t in hold_notes.items() if t]))
+    n_hold = len(hold_games)
     st_html(f"<div class='card-title' style='font-size:26px'>Week {page['week']}</div>"
             f"<div style='font-size:15px'><b>{n_top} top bet{'s' if n_top != 1 else ''}</b>, <b>{len(bets)} bets</b>, "
             f"<b>{len(leans)} leans</b>."
-            f"{f' {n_hold} game(s) on hold for a QB check.' if n_hold else ''}</div>"
+            f"{f' {n_hold} game(s) on hold until the starters are confirmed.' if n_hold else ''}</div>"
             f"<div class='meta'>Picks from the {page['run']} run. "
             f"{page.get('lines') or 'Lines are nflverse consensus, so check each against DraftKings.'}</div>")
     top_view(page, week, compact=True)
@@ -675,10 +679,10 @@ def page_view(page, week):
         chk = page.get("early_checked")
         st_html(f"<div class='section'>Thursday check <span class='card-sub'>· {'checked ' + chk if chk else 're-run Thu 3:41 PM ET'}</span></div>"
                 f"<div class='card' style='padding:4px'>{rows}</div>")
-    if len(hold):
+    if hold_games:
         st_html(tier_head("HOLD"))
-        st_html("".join(f"<div class='bet-row'><b>{gk}: confirm QB</b><div class='card-sub'>Listed QB did not start "
-                        f"the last game.</div></div>" for gk in hold.game.unique()))
+        st_html("".join(f"<div class='bet-row'><b>{gk}: confirm starters</b><div class='card-sub'>"
+                        f"{hold_notes.get(gk) or 'Confirm the starters before betting this game.'}</div></div>" for gk in hold_games))
     with st.expander("How the tiers work"):
         st_html("<div class='meta'><b>Bet:</b> injury gap of 2+ non-QB starters with the healthier team favored "
                 "(83-56 ATS since 2015), 15+ mph outdoor wind unders (118-96), and 6-point teaser legs on small "
@@ -689,7 +693,7 @@ def page_view(page, week):
                 "are re-run Thursday 3:41 PM ET with final injuries. <b>Stakes:</b> 1u bets, 0.5u leans and 2-team teasers. "
                 "<b>Rankings tab:</b> all 32 teams in points (reference only). <b>Research tab:</b> props (research only, 0.25u paper), watch totals, every matchup angle, "
                 "all still logged and graded. "
-                "<b>Hold:</b> the listed QB did not start the team's last game. <b>Live status:</b> now = current "
+                "<b>Hold:</b> a starting QB is not settled, or a team with its playoff seed locked may rest starters. <b>Live status:</b> now = current "
                 "number, pace = now plus the model's projection for the time left. Teaser legs are graded on the "
                 "teased number.</div>")
     return df
@@ -714,8 +718,11 @@ def page_game_html(page, key, graded=None, all_angles=False):
     gm = meta.get(key)
     if gm is None:
         return ""
-    out = (f"<div class='meta'>QBs {gm['qbs']} · DK {home_spread(gm)}, O/U {gm['total']:g} · model total "
-           f"{gm['model_total']} ({gm['model_total'] - gm['total']:+.1f} vs market)</div>")
+    model = (f"model total {gm['model_total']} ({gm['model_total'] - gm['total']:+.1f} vs market)"
+             if pd.notna(gm.get("model_total")) else "no model projection until the starters are settled")
+    out = f"<div class='meta'>QBs {gm['qbs']} · DK {home_spread(gm)}, O/U {gm['total']:g} · {model}</div>"
+    if gm.get("notes"):
+        out += f"<div class='meta'>Starters: {' '.join(n['text'] for n in gm['notes'])}</div>"
     gx = next((x for x in (page.get("power") or {}).get("gaps") or [] if x["game"] == key), None)
     if gx:
         out += (f"<div class='meta'>Power ratings: {gap_line(gx)} · gap {gx['gap']:.1f}"

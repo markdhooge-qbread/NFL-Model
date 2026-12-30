@@ -17,7 +17,7 @@ TIERS = {  # same labels and rates as the web page
     "LEAN": dict(label="LEAN", title="Leans", rate="~52-54%"),
     "PROP": dict(label="RESEARCH ONLY", title="Player props (not plays)", rate="tracked vs DK lines, typical-game chance vs the DK price"),
     "WATCH": dict(label="WATCH", title="Watch only", rate="113-111 historically"),
-    "HOLD": dict(label="HOLD", title="Confirm the QB first", rate=""),
+    "HOLD": dict(label="HOLD", title="Confirm the starters first", rate=""),
 }
 PROP_RE = re.compile(r"(.+?) (passing|rushing|receiving) yards (over|under)(?: ([\d.]+))?")
 
